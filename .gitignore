@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+backend/dist/
+backend/src/generated/
+frontend/.next/
+frontend/out/
