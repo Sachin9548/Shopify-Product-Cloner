@@ -225,3 +225,14 @@ export async function resumeJob(req: Request, res: Response) {
     res.status(500).json({ error: "Failed to resume job" });
   }
 }
+
+export async function deleteJob(req: Request, res: Response) {
+  try {
+    const jobId = String(req.params.jobId || "");
+    await prisma.cloneJob.delete({ where: { id: jobId } });
+    res.json({ ok: true, message: "Job and its product data deleted from DB" });
+  } catch (error) {
+    console.error("deleteJob error:", error);
+    res.status(500).json({ error: "Failed to delete job" });
+  }
+}

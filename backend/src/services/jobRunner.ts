@@ -23,7 +23,7 @@ function sleep(ms: number): Promise<void> {
 export async function createAndStartCollectionJob(
   shopDomain: string,
   accessToken: string,
-  collectionUrl: string
+  collectionUrl: string,
 ) {
   const { origin, handle } = parseCollectionUrl(collectionUrl);
 
@@ -32,12 +32,12 @@ export async function createAndStartCollectionJob(
   const targetCollection = await findOrCreateCollection(
     shopDomain,
     accessToken,
-    collectionMeta
+    collectionMeta,
   );
 
   // 2. Saare pages ke products fetch karo (limit=250 loop)
   const fetchedItems = await fetchPaginatedProducts(
-    `${origin}/collections/${handle}/products.json`
+    `${origin}/collections/${handle}/products.json`,
   );
 
   if (fetchedItems.length === 0) {
@@ -55,20 +55,24 @@ export async function createAndStartCollectionJob(
     },
   });
 
-  await prisma.cloneJobItem.createMany({
-    data: fetchedItems.map((entry, idx) => ({
-      jobId: job.id,
-      position: idx + 1,
-      pageNumber: entry.pageNumber,
-      sourceHandle: entry.product.handle,
-      title: entry.product.title,
-      productData: JSON.parse(
-        JSON.stringify(entry.product)
-      ) as Prisma.InputJsonValue,
-      collectionIds: [targetCollection.id],
-      status: "PENDING",
-    })),
-  });
+  const allItems = fetchedItems.map((entry, idx) => ({
+    jobId: job.id,
+    position: idx + 1,
+    pageNumber: entry.pageNumber,
+    sourceHandle: entry.product.handle,
+    title: entry.product.title,
+    productData: JSON.parse(
+      JSON.stringify(entry.product),
+    ) as Prisma.InputJsonValue,
+    collectionIds: [targetCollection.id],
+    status: "PENDING",
+  }));
+
+  for (let i = 0; i < allItems.length; i += 100) {
+    await prisma.cloneJobItem.createMany({
+      data: allItems.slice(i, i + 100),
+    });
+  }
 
   // 4. Background loop start karo (HTTP request wait nahi karegi)
   void processCloneJob(job.id).catch((err) => {
@@ -134,7 +138,7 @@ export async function processCloneJob(jobId: string): Promise<void> {
           store.shopDomain,
           store.accessToken,
           product,
-          item.collectionIds
+          item.collectionIds,
         );
 
         if (result.status === "CREATED") {
@@ -156,7 +160,7 @@ export async function processCloneJob(jobId: string): Promise<void> {
               store.shopDomain,
               store.accessToken,
               colId,
-              result.productId
+              result.productId,
             );
           }
 
@@ -209,8 +213,7 @@ export async function processCloneJob(jobId: string): Promise<void> {
       data: { status: "COMPLETED", errorMessage: null },
     });
   } catch (fatalError) {
-    const msg =
-      fatalError instanceof Error ? fatalError.message : "Job failed";
+    const msg = fatalError instanceof Error ? fatalError.message : "Job failed";
     await prisma.cloneJob.update({
       where: { id: jobId },
       data: { status: "FAILED", errorMessage: msg },

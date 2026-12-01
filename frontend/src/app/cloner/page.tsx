@@ -93,7 +93,7 @@ function ClonerContent() {
     const timer = setInterval(async () => {
       try {
         const res = await fetch(
-          `${BACKEND_URL}/api/clone/jobs/${activeJob.id}`
+          `${BACKEND_URL}/api/clone/jobs/${activeJob.id}`,
         );
         const data = await res.json();
         if (res.ok && data.job) {
@@ -106,6 +106,24 @@ function ClonerContent() {
 
     return () => clearInterval(timer);
   }, [activeJob]);
+
+  async function handleDeleteJob(jobId: string) {
+    if (
+      !confirm("Is job ka saara cloned product data DB se delete karna hai?")
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/clone/jobs/${jobId}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setActiveJob(null);
+      }
+    } catch {
+      setColError("Failed to delete job data.");
+    }
+  }
 
   async function handleSingleClone(e: React.FormEvent) {
     e.preventDefault();
@@ -281,8 +299,8 @@ function ClonerContent() {
             <div>
               <h2 className="text-lg font-semibold">Clone Single Product</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Kisi bhi public Shopify product page ka URL paste karein. Product
-                by default DRAFT status me upload hoga.
+                Kisi bhi public Shopify product page ka URL paste karein.
+                Product by default DRAFT status me upload hoga.
               </p>
             </div>
 
@@ -320,7 +338,7 @@ function ClonerContent() {
                     type="button"
                     onClick={() => {
                       window.location.href = `${BACKEND_URL}/auth/install?shop=${encodeURIComponent(
-                        shop
+                        shop,
                       )}`;
                     }}
                     className="px-3 py-1.5 bg-red-700 text-white text-xs font-medium rounded-lg hover:bg-red-800"
@@ -363,7 +381,7 @@ function ClonerContent() {
                 {storeSlug && cloneData.result.productId && (
                   <a
                     href={`https://admin.shopify.com/store/${storeSlug}/products/${getNumericProductId(
-                      cloneData.result.productId
+                      cloneData.result.productId,
                     )}`}
                     target="_blank"
                     rel="noreferrer"
@@ -406,9 +424,7 @@ function ClonerContent() {
               <button
                 type="submit"
                 disabled={
-                  colLoading ||
-                  !shop ||
-                  activeJob?.status === "PROCESSING"
+                  colLoading || !shop || activeJob?.status === "PROCESSING"
                 }
                 className="px-4 py-2.5 bg-slate-900 text-white text-sm font-medium rounded-lg hover:bg-slate-800 disabled:opacity-50"
               >
@@ -416,6 +432,18 @@ function ClonerContent() {
                   ? "Fetching collection products..."
                   : "Clone Collection as Draft"}
               </button>
+
+              {activeJob && activeJob.status !== "PROCESSING" && (
+                <div className="pt-2 border-t border-slate-200 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteJob(activeJob.id)}
+                    className="px-3 py-1.5 text-xs font-medium text-red-700 border border-red-300 rounded-lg hover:bg-red-50"
+                  >
+                    Delete Job Data (Free DB Space)
+                  </button>
+                </div>
+              )}
             </form>
 
             {colError && (
@@ -426,7 +454,7 @@ function ClonerContent() {
                     type="button"
                     onClick={() => {
                       window.location.href = `${BACKEND_URL}/auth/install?shop=${encodeURIComponent(
-                        shop
+                        shop,
                       )}`;
                     }}
                     className="px-3 py-1.5 bg-red-700 text-white text-xs font-medium rounded-lg hover:bg-red-800"
@@ -448,9 +476,9 @@ function ClonerContent() {
                         activeJob.status === "COMPLETED"
                           ? "text-emerald-700"
                           : activeJob.status === "PAUSED_TOKEN_EXPIRED" ||
-                            activeJob.status === "FAILED"
-                          ? "text-red-700"
-                          : "text-blue-700"
+                              activeJob.status === "FAILED"
+                            ? "text-red-700"
+                            : "text-blue-700"
                       }
                     >
                       {activeJob.status}
@@ -494,7 +522,7 @@ function ClonerContent() {
                       type="button"
                       onClick={() => {
                         window.location.href = `${BACKEND_URL}/auth/install?shop=${encodeURIComponent(
-                          shop
+                          shop,
                         )}`;
                       }}
                       className="px-3 py-1.5 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800"
@@ -518,8 +546,8 @@ function ClonerContent() {
                     </div>
                     {activeJob.items.map((item) => (
                       <div key={item.id} className="text-xs text-red-700">
-                        #{item.position} (Page {item.pageNumber}) — {item.title}:{" "}
-                        {item.errorMessage}
+                        #{item.position} (Page {item.pageNumber}) — {item.title}
+                        : {item.errorMessage}
                       </div>
                     ))}
                   </div>
