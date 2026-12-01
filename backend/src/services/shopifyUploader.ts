@@ -1,10 +1,13 @@
-import type { NormalizedProduct } from "../types/shopify.js";
+import type {
+  NormalizedCollection,
+  NormalizedProduct,
+} from "../types/shopify.js";
 
 const SHOPIFY_API_VERSION = "2026-10";
 
 export class TokenExpiredError extends Error {
   constructor(
-    message = "Shopify access token expired. Please reconnect the store."
+    message = "Shopify access token expired. Please reconnect the store.",
   ) {
     super(message);
     this.name = "TokenExpiredError";
@@ -46,7 +49,7 @@ async function shopifyGraphql<T>(
   accessToken: string,
   query: string,
   variables: Record<string, unknown> = {},
-  attempt = 1
+  attempt = 1,
 ): Promise<T> {
   const res = await fetch(
     `https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
@@ -57,7 +60,7 @@ async function shopifyGraphql<T>(
         "X-Shopify-Access-Token": accessToken,
       },
       body: JSON.stringify({ query, variables }),
-    }
+    },
   );
 
   if (res.status === 401) {
@@ -66,7 +69,13 @@ async function shopifyGraphql<T>(
 
   if (res.status === 429 && attempt <= 3) {
     await sleep(2000 * attempt);
-    return shopifyGraphql<T>(shopDomain, accessToken, query, variables, attempt + 1);
+    return shopifyGraphql<T>(
+      shopDomain,
+      accessToken,
+      query,
+      variables,
+      attempt + 1,
+    );
   }
 
   if (!res.ok) {
@@ -81,7 +90,7 @@ async function shopifyGraphql<T>(
 
   if (json.errors && json.errors.length > 0) {
     const isThrottled = json.errors.some(
-      (e) => e.extensions?.code === "THROTTLED"
+      (e) => e.extensions?.code === "THROTTLED",
     );
     if (isThrottled && attempt <= 3) {
       await sleep(2000 * attempt);
@@ -90,7 +99,7 @@ async function shopifyGraphql<T>(
         accessToken,
         query,
         variables,
-        attempt + 1
+        attempt + 1,
       );
     }
     throw new Error(json.errors.map((e) => e.message).join("; "));
@@ -107,7 +116,7 @@ async function shopifyGraphql<T>(
 export async function findProductByHandle(
   shopDomain: string,
   accessToken: string,
-  handle: string
+  handle: string,
 ): Promise<{ id: string; handle: string; title: string } | null> {
   const query = `
     query findProductByHandle($identifier: ProductIdentifierInput!) {
@@ -133,13 +142,13 @@ export async function uploadProductToShopify(
   shopDomain: string,
   accessToken: string,
   product: NormalizedProduct,
-  collectionIds: string[] = []
+  collectionIds: string[] = [],
 ): Promise<UploadProductResult> {
   // Step A: Duplicate Check
   const existing = await findProductByHandle(
     shopDomain,
     accessToken,
-    product.handle
+    product.handle,
   );
 
   if (existing) {
@@ -236,9 +245,7 @@ export async function uploadProductToShopify(
         ? { compareAtPrice: variant.compareAtPrice }
         : {}),
       ...(variant.sku ? { sku: variant.sku } : {}),
-      ...(variant.barcode
-        ? { barcodes: [{ value: variant.barcode }] }
-        : {}),
+      ...(variant.barcode ? { barcodes: [{ value: variant.barcode }] } : {}),
       taxable: variant.taxable,
       ...(variantFile ? { file: variantFile } : {}),
     };
@@ -292,7 +299,12 @@ export async function uploadProductToShopify(
 
   const result = await shopifyGraphql<{
     productSet: {
-      product: { id: string; handle: string; title: string; status: string } | null;
+      product: {
+        id: string;
+        handle: string;
+        title: string;
+        status: string;
+      } | null;
       productSetOperation: {
         id: string;
         status: string;
@@ -379,9 +391,119 @@ export async function uploadProductToShopify(
     }
 
     if (currentOp.status !== "CREATED" && currentOp.status !== "ACTIVE") {
-      throw new Error(`Async productSet ended with status: ${currentOp.status}`);
+      throw new Error(
+        `Async productSet ended with status: ${currentOp.status}`,
+      );
     }
   }
 
   throw new Error("Timed out waiting for Shopify productSetOperation");
+}
+
+// 3. Find or Create Manual Collection on Target Store
+export async function findOrCreateCollection(
+  shopDomain: string,
+  accessToken: string,
+  collection: NormalizedCollection,
+): Promise<{ id: string; handle: string; title: string }> {
+  const findQuery = `
+    query findCollectionByHandle($identifier: CollectionIdentifierInput!) {
+      collectionByIdentifier(identifier: $identifier) {
+        id
+        handle
+        title
+      }
+    }
+  `;
+
+  const existing = await shopifyGraphql<{
+    collectionByIdentifier: {
+      id: string;
+      handle: string;
+      title: string;
+    } | null;
+  }>(shopDomain, accessToken, findQuery, {
+    identifier: { handle: collection.handle },
+  });
+
+  if (existing.collectionByIdentifier) {
+    return existing.collectionByIdentifier;
+  }
+
+  const createMutation = `
+    mutation collectionCreate($input: CollectionInput!) {
+      collectionCreate(input: $input) {
+        collection {
+          id
+          handle
+          title
+        }
+        userErrors {
+          field
+          message
+        }
+      }
+    }
+  `;
+
+  const input: Record<string, unknown> = {
+    title: collection.title,
+    handle: collection.handle,
+    descriptionHtml: collection.descriptionHtml,
+  };
+
+  if (collection.imageUrl) {
+    input.image = { src: collection.imageUrl };
+  }
+
+  const created = await shopifyGraphql<{
+    collectionCreate: {
+      collection: { id: string; handle: string; title: string } | null;
+      userErrors: ShopifyUserError[];
+    };
+  }>(shopDomain, accessToken, createMutation, { input });
+
+  if (created.collectionCreate.userErrors.length > 0) {
+    throw new Error(
+      created.collectionCreate.userErrors.map((e) => e.message).join("; "),
+    );
+  }
+
+  if (!created.collectionCreate.collection) {
+    throw new Error("Failed to create collection in Shopify");
+  }
+
+  return created.collectionCreate.collection;
+}
+
+// 4. Add existing product to collection (useful when product was SKIPPED_DUPLICATE)
+export async function addProductToCollection(
+  shopDomain: string,
+  accessToken: string,
+  collectionId: string,
+  productId: string,
+): Promise<void> {
+  const mutation = `
+    mutation collectionAddProductsV2($id: ID!, $productIds: [ID!]!) {
+      collectionAddProductsV2(id: $id, productIds: $productIds) {
+        userErrors {
+          field
+          message
+        }
+      }
+    }
+  `;
+
+  const res = await shopifyGraphql<{
+    collectionAddProductsV2: { userErrors: ShopifyUserError[] };
+  }>(shopDomain, accessToken, mutation, {
+    id: collectionId,
+    productIds: [productId],
+  });
+
+  if (res.collectionAddProductsV2.userErrors.length > 0) {
+    throw new Error(
+      res.collectionAddProductsV2.userErrors.map((e) => e.message).join("; "),
+    );
+  }
 }

@@ -83,3 +83,10 @@ export interface NormalizedProduct {
   images: NormalizedImage[];
   variants: NormalizedVariant[];
 }
+
+export interface NormalizedCollection {
+  title: string;
+  handle: string;
+  descriptionHtml: string;
+  imageUrl: string | null;
+}
