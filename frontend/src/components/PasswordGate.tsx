@@ -22,7 +22,7 @@ export default function PasswordGate({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const expectedPassword = process.env.PIN;
+    const expectedPassword = process.env.NEXT_PUBLIC_PIN;
 
     if (expectedPassword && password === expectedPassword) {
       setIsUnlocked(true);
