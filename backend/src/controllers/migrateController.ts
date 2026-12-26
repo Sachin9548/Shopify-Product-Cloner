@@ -4,8 +4,12 @@ import { normalizeShopDomain } from "./storeController.js";
 import { AuthReconnectRequiredError } from "../services/tokenService.js";
 import {
   createAndStartFileMigrationJob,
+  isMigrationJobRunning,
   processFileMigrationJob,
 } from "../services/migrateJobRunner.js";
+
+// isMigrationJobRunning import karo aur getMigrationJob me return karo:
+// res.json({ job, isRunningInMemory: isMigrationJobRunning(job.id) });
 
 export async function startFilesMigration(req: Request, res: Response) {
   try {
@@ -48,7 +52,7 @@ export async function getMigrationJob(req: Request, res: Response) {
       res.status(404).json({ error: "Migration job not found" });
       return;
     }
-    res.json({ job });
+    res.json({ job, isRunningInMemory: isMigrationJobRunning(job.id) });
   } catch (error) {
     console.error("getMigrationJob error:", error);
     res.status(500).json({ error: "Failed to fetch migration job" });

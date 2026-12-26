@@ -3,6 +3,13 @@ import { getValidAccessToken, refreshStoreToken } from "./tokenService.js";
 const SHOPIFY_API_VERSION = "2026-10";
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100MB guard for Render 512MB RAM
 
+import { createWriteStream, openAsBlob } from "node:fs";
+import { unlink } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
 export type ParsedShopifyFile = {
   id: string;
   mediaType: "IMAGE" | "FILE" | "VIDEO" | "EXTERNAL_VIDEO";
@@ -69,6 +76,7 @@ export async function shopifyGraphqlWithRefresh<T>(
         "X-Shopify-Access-Token": accessToken,
       },
       body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(45_000),
     },
   );
 
@@ -409,119 +417,147 @@ export async function uploadNonVideoFilesBatch(
 // 3. Upload Shopify-hosted Video via stagedUploadsCreate -> FormData POST -> fileCreate
 export async function uploadVideoToShopify(
   newShop: string,
-  video: ParsedShopifyFile,
+  video: ParsedShopifyFile
 ): Promise<{ newFileId: string; newUrl: string }> {
   if (video.fileSize && video.fileSize > MAX_VIDEO_BYTES) {
     throw new Error(
       `Video "${video.originalFilename}" is over 100MB (${Math.round(
-        video.fileSize / (1024 * 1024),
-      )}MB) — skipped to protect server RAM`,
+        video.fileSize / (1024 * 1024)
+      )}MB) — skipped`
     );
   }
 
-  // Step A: Download video from Old Store CDN
-  const downloadRes = await fetch(video.url);
-  if (!downloadRes.ok) {
-    throw new Error(`Failed to download old video (${downloadRes.status})`);
-  }
-  const blob = await downloadRes.blob();
-  const actualSize = video.fileSize || blob.size;
+  console.log(
+    `[Video] Streaming "${video.originalFilename}" (${video.fileSize ?? "unknown"} bytes)`
+  );
 
-  if (actualSize > MAX_VIDEO_BYTES) {
-    throw new Error(`Video "${video.originalFilename}" exceeds 100MB limit`);
-  }
+  const tmpPath = path.join(
+    os.tmpdir(),
+    `shopify-video-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`
+  );
 
-  // Step B: Request staged upload target from New Store
-  const stagedMutation = `
-    mutation stagedUploadsCreate($input: [StagedUploadInput!]!) {
-      stagedUploadsCreate(input: $input) {
-        stagedTargets {
-          url
-          resourceUrl
-          parameters {
-            name
-            value
+  try {
+    // Step A: Stream video directly to disk (/tmp) instead of RAM
+    const downloadRes = await fetch(video.url, {
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!downloadRes.ok || !downloadRes.body) {
+      throw new Error(`Failed to download old video (${downloadRes.status})`);
+    }
+
+    const contentLen = Number(downloadRes.headers.get("content-length") || 0);
+    const actualSize = video.fileSize || contentLen;
+    if (actualSize > MAX_VIDEO_BYTES) {
+      throw new Error(`Video "${video.originalFilename}" exceeds 100MB limit`);
+    }
+
+    await pipeline(
+      Readable.fromWeb(
+        downloadRes.body as unknown as Parameters<typeof Readable.fromWeb>[0]
+      ),
+      createWriteStream(tmpPath)
+    );
+
+    const fileBlob = await openAsBlob(tmpPath, {
+      type: video.mimeType || "video/mp4",
+    });
+    const finalSize = actualSize || fileBlob.size;
+
+    // Step B: Request staged upload target from New Store
+    const stagedMutation = `
+      mutation stagedUploadsCreate($input: [StagedUploadInput!]!) {
+        stagedUploadsCreate(input: $input) {
+          stagedTargets {
+            url
+            resourceUrl
+            parameters {
+              name
+              value
+            }
+          }
+          userErrors {
+            field
+            message
           }
         }
-        userErrors {
-          field
-          message
-        }
       }
+    `;
+
+    const stagedData = await shopifyGraphqlWithRefresh<{
+      stagedUploadsCreate: {
+        stagedTargets: Array<{
+          url: string;
+          resourceUrl: string;
+          parameters: Array<{ name: string; value: string }>;
+        }>;
+        userErrors: ShopifyUserError[];
+      };
+    }>(newShop, stagedMutation, {
+      input: [
+        {
+          resource: "VIDEO",
+          filename: video.originalFilename,
+          mimeType: video.mimeType || "video/mp4",
+          fileSize: String(finalSize),
+          httpMethod: "POST",
+        },
+      ],
+    });
+
+    if (stagedData.stagedUploadsCreate.userErrors.length > 0) {
+      throw new Error(
+        stagedData.stagedUploadsCreate.userErrors
+          .map((e) => e.message)
+          .join("; ")
+      );
     }
-  `;
 
-  const stagedData = await shopifyGraphqlWithRefresh<{
-    stagedUploadsCreate: {
-      stagedTargets: Array<{
-        url: string;
-        resourceUrl: string;
-        parameters: Array<{ name: string; value: string }>;
-      }>;
-      userErrors: ShopifyUserError[];
-    };
-  }>(newShop, stagedMutation, {
-    input: [
+    const target = stagedData.stagedUploadsCreate.stagedTargets[0];
+    if (!target) {
+      throw new Error("Shopify did not return a staged upload target for video");
+    }
+
+    // Step C: Upload disk-backed Blob via FormData
+    const formData = new FormData();
+    for (const param of target.parameters) {
+      formData.append(param.name, param.value);
+    }
+    formData.append("file", fileBlob, video.originalFilename);
+
+    const uploadRes = await fetch(target.url, {
+      method: "POST",
+      body: formData,
+      signal: AbortSignal.timeout(120_000),
+    });
+
+    if (!uploadRes.ok) {
+      const errBody = await uploadRes.text();
+      throw new Error(
+        `Staged video upload failed (${uploadRes.status}): ${errBody}`
+      );
+    }
+
+    // Step D: Register in New Store via fileCreate
+    const created = await runSingleFileCreate(newShop, [
       {
-        resource: "VIDEO",
+        originalSource: target.resourceUrl,
+        contentType: "VIDEO",
         filename: video.originalFilename,
-        mimeType: video.mimeType || "video/mp4",
-        fileSize: String(actualSize),
-        httpMethod: "POST",
+        duplicateResolutionMode: "RAISE_ERROR",
+        ...(video.alt ? { alt: video.alt } : {}),
       },
-    ],
-  });
+    ]);
 
-  if (stagedData.stagedUploadsCreate.userErrors.length > 0) {
-    throw new Error(
-      stagedData.stagedUploadsCreate.userErrors
-        .map((e) => e.message)
-        .join("; "),
-    );
+    const node = created[0];
+    if (!node) {
+      throw new Error("Shopify did not return Video node after fileCreate");
+    }
+
+    return {
+      newFileId: node.id,
+      newUrl: extractNewUrl(node),
+    };
+  } finally {
+    await unlink(tmpPath).catch(() => {});
   }
-
-  const target = stagedData.stagedUploadsCreate.stagedTargets[0];
-  if (!target) {
-    throw new Error("Shopify did not return a staged upload target for video");
-  }
-
-  // Step C: Upload video multipart FormData to staged target
-  const formData = new FormData();
-  for (const param of target.parameters) {
-    formData.append(param.name, param.value);
-  }
-  formData.append("file", blob, video.originalFilename);
-
-  const uploadRes = await fetch(target.url, {
-    method: "POST",
-    body: formData,
-  });
-
-  if (!uploadRes.ok) {
-    const errBody = await uploadRes.text();
-    throw new Error(
-      `Staged video upload failed (${uploadRes.status}): ${errBody}`,
-    );
-  }
-
-  // Step D: Register uploaded video in New Store via fileCreate
-  const created = await runSingleFileCreate(newShop, [
-    {
-      originalSource: target.resourceUrl,
-      contentType: "VIDEO",
-      filename: video.originalFilename,
-      duplicateResolutionMode: "RAISE_ERROR",
-      ...(video.alt ? { alt: video.alt } : {}),
-    },
-  ]);
-
-  const node = created[0];
-  if (!node) {
-    throw new Error("Shopify did not return Video node after fileCreate");
-  }
-
-  return {
-    newFileId: node.id,
-    newUrl: extractNewUrl(node),
-  };
 }

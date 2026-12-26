@@ -113,6 +113,7 @@ export async function processFileMigrationJob(jobId: string): Promise<void> {
 
       while (true) {
         const page = await fetchFilesPage(job.oldShop, cursor);
+        console.log(`[Job ${jobId}] Old page scanned: ${page.files.length}, hasNextPage: ${page.hasNextPage}`);
 
         if (page.files.length > 0) {
           const filenames = Array.from(
@@ -343,5 +344,27 @@ export async function processFileMigrationJob(jobId: string): Promise<void> {
     });
   } finally {
     runningMigrationJobs.delete(jobId);
+  }
+}
+
+export function isMigrationJobRunning(jobId: string): boolean {
+  return runningMigrationJobs.has(jobId);
+}
+
+export async function resumeInterruptedMigrationJobs(): Promise<void> {
+  try {
+    const stuckJobs = await prisma.migrationJob.findMany({
+      where: { status: "PROCESSING" },
+    });
+    for (const job of stuckJobs) {
+      if (!runningMigrationJobs.has(job.id)) {
+        console.log(`Auto-resuming interrupted migration job: ${job.id}`);
+        void processFileMigrationJob(job.id).catch((err) => {
+          console.error(`Auto-resume failed for ${job.id}:`, err);
+        });
+      }
+    }
+  } catch (err) {
+    console.error("Failed to check interrupted migration jobs:", err);
   }
 }

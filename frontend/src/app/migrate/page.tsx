@@ -29,6 +29,8 @@ type MigrationJob = {
   createdAt: string;
 };
 
+// const [isRunningInMemory, setIsRunningInMemory] = useState(true); add karo, getMigrationJob response se update karo, aur Resume button condition me || (activeJob.status === "PROCESSING" && !isRunningInMemory) add kar do.
+
 export default function StoreMigrationPage() {
   const [stores, setStores] = useState<StoreItem[]>([]);
   const [oldShop, setOldShop] = useState("");
@@ -37,7 +39,7 @@ export default function StoreMigrationPage() {
   const [error, setError] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<MigrationJob | null>(null);
   const [recentJobs, setRecentJobs] = useState<MigrationJob[]>([]);
-
+  const [isRunningInMemory, setIsRunningInMemory] = useState(true);
   async function loadStoresAndJobs() {
     try {
       const [storesRes, jobsRes] = await Promise.all([
@@ -50,7 +52,7 @@ export default function StoreMigrationPage() {
 
       if (storesRes.ok) {
         const connected = (storesData.stores || []).filter(
-          (s: StoreItem) => s.isConnected
+          (s: StoreItem) => s.isConnected,
         );
         setStores(connected);
       }
@@ -79,13 +81,14 @@ export default function StoreMigrationPage() {
     const timer = setInterval(async () => {
       try {
         const res = await fetch(
-          `${BACKEND_URL}/api/migrate/jobs/${activeJob.id}`
+          `${BACKEND_URL}/api/migrate/jobs/${activeJob.id}`,
         );
         const data = await res.json();
         if (res.ok && data.job) {
           setActiveJob(data.job as MigrationJob);
+          setIsRunningInMemory(data.isRunningInMemory);
           setRecentJobs((prev) =>
-            prev.map((j) => (j.id === data.job.id ? data.job : j))
+            prev.map((j) => (j.id === data.job.id ? data.job : j)),
           );
         }
       } catch {
@@ -97,7 +100,7 @@ export default function StoreMigrationPage() {
   }, [activeJob]);
 
   const migrationReadyStores = stores.filter((s) =>
-    s.scopes?.includes("read_files")
+    s.scopes?.includes("read_files"),
   );
 
   async function handleStartFilesMigration(e: React.FormEvent) {
@@ -141,7 +144,7 @@ export default function StoreMigrationPage() {
     try {
       const res = await fetch(
         `${BACKEND_URL}/api/migrate/jobs/${jobId}/resume`,
-        { method: "POST" }
+        { method: "POST" },
       );
       const data = await res.json();
       if (!res.ok) {
@@ -196,9 +199,7 @@ export default function StoreMigrationPage() {
 
         {/* Store Selection + Start Form */}
         <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
-          <h2 className="text-lg font-semibold">
-            1. Media & Files Migration
-          </h2>
+          <h2 className="text-lg font-semibold">1. Media & Files Migration</h2>
 
           {migrationReadyStores.length < 2 && (
             <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
@@ -288,8 +289,8 @@ export default function StoreMigrationPage() {
                     {activeJob.phase === "INDEXING_NEW"
                       ? "1/2 Indexing existing New Store files..."
                       : activeJob.phase === "MIGRATING_OLD"
-                      ? "2/2 Scanning Old Store & uploading missing files..."
-                      : "Completed"}
+                        ? "2/2 Scanning Old Store & uploading missing files..."
+                        : "Completed"}
                   </span>
                 </div>
               </div>
@@ -298,8 +299,8 @@ export default function StoreMigrationPage() {
                   activeJob.status === "COMPLETED"
                     ? "bg-emerald-100 text-emerald-800"
                     : activeJob.status === "PROCESSING"
-                    ? "bg-blue-100 text-blue-800"
-                    : "bg-red-100 text-red-800"
+                      ? "bg-blue-100 text-blue-800"
+                      : "bg-red-100 text-red-800"
                 }`}
               >
                 {activeJob.status}
@@ -347,6 +348,7 @@ export default function StoreMigrationPage() {
 
             <div className="flex flex-wrap gap-2">
               {(activeJob.status === "PAUSED_AUTH_EXPIRED" ||
+                (activeJob.status === "PROCESSING" && !isRunningInMemory) ||
                 activeJob.status === "FAILED") && (
                 <>
                   <Link
