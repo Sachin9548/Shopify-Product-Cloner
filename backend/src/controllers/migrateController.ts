@@ -102,3 +102,37 @@ export async function deleteMigrationJob(req: Request, res: Response) {
     res.status(500).json({ error: "Failed to delete migration job" });
   }
 }
+
+
+export async function cleanupMigrationData(req: Request, res: Response) {
+  try {
+    const rawOld = req.query.oldShop;
+    const rawNew = req.query.newShop;
+
+    if (typeof rawOld !== "string" || typeof rawNew !== "string") {
+      res.status(400).json({ error: "oldShop and newShop are required" });
+      return;
+    }
+
+    const oldShop = normalizeShopDomain(rawOld);
+    const newShop = normalizeShopDomain(rawNew);
+
+    const [deletedNewFiles, deletedMappings, deletedJobs] = await Promise.all([
+      prisma.newStoreFile.deleteMany({ where: { shopDomain: newShop } }),
+      prisma.fileMapping.deleteMany({ where: { oldShop, newShop } }),
+      prisma.migrationJob.deleteMany({ where: { oldShop, newShop } }),
+    ]);
+
+    res.json({
+      ok: true,
+      deleted: {
+        newStoreFiles: deletedNewFiles.count,
+        fileMappings: deletedMappings.count,
+        jobs: deletedJobs.count,
+      },
+    });
+  } catch (error) {
+    console.error("cleanupMigrationData error:", error);
+    res.status(500).json({ error: "Failed to clean up migration data" });
+  }
+}

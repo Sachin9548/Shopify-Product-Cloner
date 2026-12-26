@@ -178,6 +178,39 @@ export default function StoreMigrationPage() {
     }
   }
 
+
+  async function handleCleanupAllData(oldDomain: string, newDomain: string) {
+    if (
+      !confirm(
+        "Is store pair ke saare indexed files, mappings aur job logs DB se delete karne hain? (Store credentials safe rahenge)"
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch(
+        `${BACKEND_URL}/api/migrate/cleanup?oldShop=${encodeURIComponent(
+          oldDomain
+        )}&newShop=${encodeURIComponent(newDomain)}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        setRecentJobs((prev) =>
+          prev.filter(
+            (j) => !(j.oldShop === oldDomain && j.newShop === newDomain)
+          )
+        );
+        if (
+          activeJob?.oldShop === oldDomain &&
+          activeJob?.newShop === newDomain
+        ) {
+          setActiveJob(null);
+        }
+      }
+    } catch {
+      setError("Failed to clean up migration data.");
+    }
+  }
   return (
     <main className="min-h-screen bg-slate-50 py-10 px-4 text-slate-900">
       <div className="max-w-3xl mx-auto space-y-6">
@@ -374,6 +407,18 @@ export default function StoreMigrationPage() {
                   className="px-3 py-1.5 text-xs font-medium text-red-700 border border-red-300 rounded-lg hover:bg-red-50"
                 >
                   Delete Job Log
+                </button>
+              )}
+
+              {activeJob.status !== "PROCESSING" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCleanupAllData(activeJob.oldShop, activeJob.newShop)
+                  }
+                  className="px-3 py-1.5 text-xs font-medium bg-red-600 text-white rounded-lg hover:bg-red-700"
+                >
+                  Delete All Media Data (Free DB Space)
                 </button>
               )}
             </div>
