@@ -9,6 +9,7 @@ type StoreItem = {
   isConnected: boolean;
   isTokenExpired: boolean;
   tokenExpiresAt: string | null;
+  scopes: string | null;
   createdAt: string;
 };
 
@@ -19,6 +20,7 @@ export default function ConnectStorePage() {
   const [shopDomain, setShopDomain] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
+  const [scopeMode, setScopeMode] = useState<"cloner" | "migration">("cloner");
   const [stores, setStores] = useState<StoreItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -57,7 +59,12 @@ export default function ConnectStorePage() {
       const res = await fetch(`${BACKEND_URL}/api/stores`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shopDomain, clientId, clientSecret }),
+        body: JSON.stringify({
+          shopDomain,
+          clientId,
+          clientSecret,
+          scopeMode,
+        }),
       });
 
       const data = await res.json();
@@ -67,7 +74,6 @@ export default function ConnectStorePage() {
         return;
       }
 
-      // Redirect browser to backend OAuth install endpoint
       window.location.href = `${BACKEND_URL}/auth/install?shop=${encodeURIComponent(
         data.store.shopDomain
       )}`;
@@ -109,12 +115,20 @@ export default function ConnectStorePage() {
   return (
     <main className="min-h-screen bg-slate-50 py-10 px-4 text-slate-900">
       <div className="max-w-3xl mx-auto space-y-8">
-        <div>
-          <h1 className="text-2xl font-bold">Shopify Product Cloner</h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Step 1: Apne target Shopify store ke Custom App credentials daal kar
-            store connect karein.
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">Shopify Product Cloner</h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Store connect karein — Public Cloner ya Full Store Migration use
+              karne ke liye.
+            </p>
+          </div>
+          <Link
+            href="/migrate"
+            className="px-4 py-2 bg-indigo-600 text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 text-center"
+          >
+            Store Migration (API-to-API) →
+          </Link>
         </div>
 
         {statusMessage && (
@@ -172,6 +186,26 @@ export default function ConnectStorePage() {
               />
             </div>
 
+            <div>
+              <label className="block text-sm font-medium mb-1">
+                App Permissions (Scope Mode)
+              </label>
+              <select
+                value={scopeMode}
+                onChange={(e) =>
+                  setScopeMode(e.target.value as "cloner" | "migration")
+                }
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+              >
+                <option value="cloner">
+                  Public Cloner Only (read_products, write_products)
+                </option>
+                <option value="migration">
+                  Full Store Migration (Products + Files + Metaobjects + Content)
+                </option>
+              </select>
+            </div>
+
             <button
               type="submit"
               disabled={loading}
@@ -192,65 +226,82 @@ export default function ConnectStorePage() {
             </p>
           ) : (
             <div className="space-y-3">
-              {stores.map((store) => (
-                <div
-                  key={store.id}
-                  className="p-4 border border-slate-200 rounded-lg flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div>
-                    <div className="font-medium text-sm">{store.shopDomain}</div>
-                    <div className="flex items-center gap-2 mt-1">
-                      {!store.isConnected ? (
-                        <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                          Not Authorized
+              {stores.map((store) => {
+                const isMigrationReady =
+                  store.scopes?.includes("read_files") ?? false;
+
+                return (
+                  <div
+                    key={store.id}
+                    className="p-4 border border-slate-200 rounded-lg flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <div className="font-medium text-sm">
+                        {store.shopDomain}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        {!store.isConnected ? (
+                          <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                            Not Authorized
+                          </span>
+                        ) : store.isTokenExpired ? (
+                          <span className="text-xs px-2 py-0.5 rounded bg-red-100 text-red-800">
+                            Token Expired (Auto-refresh / Reconnect)
+                          </span>
+                        ) : (
+                          <span className="text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                            Connected
+                          </span>
+                        )}
+
+                        <span
+                          className={`text-xs px-2 py-0.5 rounded ${
+                            isMigrationReady
+                              ? "bg-indigo-100 text-indigo-800"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {isMigrationReady ? "Full Migration" : "Cloner Only"}
                         </span>
-                      ) : store.isTokenExpired ? (
-                        <span className="text-xs px-2 py-0.5 rounded bg-red-100 text-red-800">
-                          Token Expired (Reconnect)
-                        </span>
-                      ) : (
-                        <span className="text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                          Connected
-                        </span>
+                      </div>
+                      {testResult[store.shopDomain] && (
+                        <p className="text-xs text-slate-600 mt-1">
+                          {testResult[store.shopDomain]}
+                        </p>
                       )}
                     </div>
-                    {testResult[store.shopDomain] && (
-                      <p className="text-xs text-slate-600 mt-1">
-                        {testResult[store.shopDomain]}
-                      </p>
-                    )}
-                  </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleTestConnection(store.shopDomain)}
-                      className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-100"
-                    >
-                      Test Connection
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleReconnect(store.shopDomain)}
-                      className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-100"
-                    >
-                      Reconnect
-                    </button>
-
-                    {store.isConnected && !store.isTokenExpired && (
-                      <Link
-                        href={`/cloner?shop=${encodeURIComponent(
-                          store.shopDomain
-                        )}`}
-                        className="px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700"
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleTestConnection(store.shopDomain)}
+                        className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-100"
                       >
-                        Open Cloner →
-                      </Link>
-                    )}
+                        Test Connection
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleReconnect(store.shopDomain)}
+                        className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-100"
+                      >
+                        Reconnect
+                      </button>
+
+                      {store.isConnected && (
+                        <Link
+                          href={`/cloner?shop=${encodeURIComponent(
+                            store.shopDomain
+                          )}`}
+                          className="px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700"
+                        >
+                          Open Cloner →
+                        </Link>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

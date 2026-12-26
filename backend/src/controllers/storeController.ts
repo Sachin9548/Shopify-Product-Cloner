@@ -1,5 +1,11 @@
 import type { Request, Response } from "express";
 import prisma from "../lib/prisma.js";
+export const CLONER_SCOPES = "read_products,write_products";
+export const MIGRATION_SCOPES =
+  "read_products,write_products,read_files,write_files,read_metaobjects,write_metaobjects,read_metaobject_definitions,write_metaobject_definitions,read_content,write_content";
+
+
+
 
 export function normalizeShopDomain(input: string): string {
   return input
@@ -19,6 +25,7 @@ export async function listStores(_req: Request, res: Response) {
         accessToken: true,
         tokenExpiresAt: true,
         createdAt: true,
+        scopes: true,
       },
     });
 
@@ -30,6 +37,7 @@ export async function listStores(_req: Request, res: Response) {
         ? new Date() > store.tokenExpiresAt
         : false,
       tokenExpiresAt: store.tokenExpiresAt,
+      scopes: store.scopes || CLONER_SCOPES,
       createdAt: store.createdAt,
     }));
 
@@ -42,10 +50,11 @@ export async function listStores(_req: Request, res: Response) {
 
 export async function saveStore(req: Request, res: Response) {
   try {
-    const { shopDomain, clientId, clientSecret } = req.body as {
+    const { shopDomain, clientId, clientSecret, scopeMode } = req.body as {
       shopDomain?: string;
       clientId?: string;
       clientSecret?: string;
+      scopeMode?: "cloner" | "migration";
     };
 
     if (!shopDomain || !clientId || !clientSecret) {
@@ -63,21 +72,27 @@ export async function saveStore(req: Request, res: Response) {
       return;
     }
 
+    const scopes = scopeMode === "migration" ? MIGRATION_SCOPES : CLONER_SCOPES;
+
+
     const store = await prisma.store.upsert({
       where: { shopDomain: cleanDomain },
       update: {
         clientId: clientId.trim(),
         clientSecret: clientSecret.trim(),
+        scopes,
       },
       create: {
         shopDomain: cleanDomain,
         clientId: clientId.trim(),
         clientSecret: clientSecret.trim(),
+        scopes,
       },
       select: {
         id: true,
         shopDomain: true,
         createdAt: true,
+        scopes: true,
       },
     });
 

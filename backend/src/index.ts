@@ -4,6 +4,7 @@ import cors from "cors";
 import storeRoutes from "./routes/storeRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import cloneRoutes from "./routes/cloneRoutes.js";
+import migrateRoutes from "./routes/migrateRoutes.js";
 const app = express();
 const PORT = process.env.PORT || 4000;
 const FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:3000";
@@ -18,6 +19,7 @@ app.get("/health", (_req, res) => {
 app.use("/api/stores", storeRoutes);
 app.use("/auth", authRoutes);
 app.use("/api/clone", cloneRoutes);
+app.use("/api/migrate", migrateRoutes);
 
 app.listen(PORT, () => {
   console.log(`Backend running on http://localhost:${PORT}`);

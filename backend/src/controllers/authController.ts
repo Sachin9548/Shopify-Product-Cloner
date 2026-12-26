@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import crypto from "node:crypto";
 import prisma from "../lib/prisma.js";
-import { normalizeShopDomain } from "./storeController.js";
+import { CLONER_SCOPES, normalizeShopDomain } from "./storeController.js";
 
 const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:4000";
 const FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:3000";
@@ -20,12 +20,16 @@ export async function installApp(req: Request, res: Response) {
     }
 
     const shop = normalizeShopDomain(rawShop);
-    const store = await prisma.store.findUnique({ where: { shopDomain: shop } });
+    const store = await prisma.store.findUnique({
+      where: { shopDomain: shop },
+    });
 
     if (!store) {
       res.status(404).send("Store credentials not found. Save store first.");
       return;
     }
+
+    const scopes = store.scopes || CLONER_SCOPES;
 
     const state = crypto.randomBytes(16).toString("hex");
     oauthStates.set(state, { shop, createdAt: Date.now() });
@@ -34,7 +38,7 @@ export async function installApp(req: Request, res: Response) {
     const installUrl =
       `https://${shop}/admin/oauth/authorize` +
       `?client_id=${encodeURIComponent(store.clientId)}` +
-      `&scope=${encodeURIComponent(SHOPIFY_SCOPES)}` +
+      `&scope=${encodeURIComponent(scopes)}` +
       `&redirect_uri=${encodeURIComponent(redirectUri)}` +
       `&state=${encodeURIComponent(state)}`;
 
@@ -70,7 +74,9 @@ export async function authCallback(req: Request, res: Response) {
     oauthStates.delete(state);
 
     // 2. Store credentials DB se lao
-    const store = await prisma.store.findUnique({ where: { shopDomain: shop } });
+    const store = await prisma.store.findUnique({
+      where: { shopDomain: shop },
+    });
     if (!store) {
       res.status(404).send("Store not registered");
       return;
@@ -94,7 +100,10 @@ export async function authCallback(req: Request, res: Response) {
 
     const genBuf = Buffer.from(generatedHmac, "utf8");
     const reqBuf = Buffer.from(hmac, "utf8");
-    if (genBuf.length !== reqBuf.length || !crypto.timingSafeEqual(genBuf, reqBuf)) {
+    if (
+      genBuf.length !== reqBuf.length ||
+      !crypto.timingSafeEqual(genBuf, reqBuf)
+    ) {
       res.status(403).send("HMAC verification failed");
       return;
     }
@@ -121,6 +130,7 @@ export async function authCallback(req: Request, res: Response) {
     const tokenData = (await tokenRes.json()) as {
       access_token: string;
       expires_in?: number;
+      refresh_token?: string;
     };
 
     const tokenExpiresAt = tokenData.expires_in
@@ -132,6 +142,7 @@ export async function authCallback(req: Request, res: Response) {
       data: {
         accessToken: tokenData.access_token,
         tokenExpiresAt,
+        refreshToken: tokenData.refresh_token ?? null,
       },
     });
 
@@ -152,7 +163,9 @@ export async function testShop(req: Request, res: Response) {
     }
 
     const shop = normalizeShopDomain(rawShop);
-    const store = await prisma.store.findUnique({ where: { shopDomain: shop } });
+    const store = await prisma.store.findUnique({
+      where: { shopDomain: shop },
+    });
 
     if (!store || !store.accessToken) {
       res.status(401).json({
@@ -181,7 +194,7 @@ export async function testShop(req: Request, res: Response) {
             }
           `,
         }),
-      }
+      },
     );
 
     if (gqlRes.status === 401) {
